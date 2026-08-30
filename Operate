@@ -1,0 +1,98 @@
+# app.py
+import sqlite3
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+# Initialize local SQLite database (swap with PostgreSQL connection for cloud production)
+def get_db():
+    conn = sqlite3.connect("central_data.db")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+conn = get_db()
+conn.execute(
+    "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY"
+    " AUTOINCREMENT, content TEXT NOT NULL)"
+)
+conn.commit()
+conn.close()
+
+
+# Serve UI
+@app.route("/")
+def home():
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Database Portal</title>
+        <style>
+            body { font-family: system-ui, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; }
+            input { padding: 8px; width: 70%; }
+            button { padding: 8px 12px; cursor: pointer; }
+            ul { list-style: none; padding: 0; margin-top: 20px; }
+            li { background: #f3f4f6; padding: 10px; margin-bottom: 8px; border-radius: 4px; }
+        </style>
+    </head>
+    <body>
+        <h2>Central Database Portal</h2>
+        <input type="text" id="entryText" placeholder="Enter new record...">
+        <button onclick="writeRecord()">Save</button>
+
+        <h3>Current Records</h3>
+        <ul id="records"></ul>
+
+        <script>
+            async function readRecords() {
+                const res = await fetch('/api/data');
+                const data = await res.json();
+                document.getElementById('records').innerHTML = 
+                    data.map(item => `<li>${item.content}</li>`).join('');
+            }
+
+            async function writeRecord() {
+                const input = document.getElementById('entryText');
+                if (!input.value) return;
+                
+                await fetch('/api/data', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ content: input.value })
+                });
+                
+                input.value = '';
+                readRecords();
+            }
+
+            readRecords();
+        </script>
+    </body>
+    </html>
+    """
+
+
+# READ API
+@app.route("/api/data", methods=["GET"])
+def read_data():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM notes ORDER BY id DESC").fetchall()
+    conn.close()
+    return jsonify([dict(row) for row in rows])
+
+
+# WRITE API
+@app.route("/api/data", methods=["POST"])
+def write_data():
+    content = request.json.get("content")
+    conn = get_db()
+    conn.execute("INSERT INTO notes (content) VALUES (?)", (content,))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "success"}), 201
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)
